@@ -1,0 +1,76 @@
+name: Initialize CodeSigning certificate (once)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codesigning-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  initialize:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: CodeSigning
+    timeout-minutes: 10
+    steps:
+      - name: Generate and securely provision certificate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.BOOTSTRAP_TOKEN }}
+          GH_REPO: nbaloo/GPT_public
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:GH_TOKEN) { throw 'STOP: bootstrap token missing' }
+          $environment = 'CodeSigning'
+          $repo = 'nbaloo/GPT_public'
+          $base = "repos/$repo/environments/$environment"
+
+          # Fail closed if any signing setting already exists.
+          $secretNames = @(gh api --paginate "$base/secrets" --jq '.secrets[].name')
+          if ($LASTEXITCODE -ne 0) { throw 'STOP: cannot inspect existing secrets' }
+          $variableNames = @(gh api --paginate "$base/variables" --jq '.variables[].name')
+          if ($LASTEXITCODE -ne 0) { throw 'STOP: cannot inspect existing variables' }
+          if ($secretNames -contains 'SIGNING_CERT_BASE64' -or
+              $secretNames -contains 'SIGNING_CERT_PASSWORD' -or
+              $variableNames -contains 'SIGNING_CERT_THUMBPRINT') {
+            throw 'STOP: signing settings already exist; no rotation or overwrite allowed'
+          }
+
+          $pfx = Join-Path $env:RUNNER_TEMP 'toolbox-bootstrap.pfx'
+          $cert = $null
+          try {
+            $password = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            Write-Host "::add-mask::$password"
+            $secure = ConvertTo-SecureString $password -AsPlainText -Force
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Gruber IT Toolbox' -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(5)
+            if (-not $cert.HasPrivateKey -or $cert.Subject -ne 'CN=Gruber IT Toolbox' -or $cert.Subject -ne $cert.Issuer) { throw 'STOP: certificate identity mismatch' }
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure -ChainOption EndEntityCertOnly | Out-Null
+            $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx))
+            if ($encoded.Length -gt 48000) { throw 'STOP: secret size limit' }
+            Write-Host "::add-mask::$encoded"
+
+            # gh encrypts environment secrets with the environment public key.
+            # Read values through stdin; never pass private values on the command line.
+            $password | gh secret set SIGNING_CERT_PASSWORD --env $environment --repo $repo
+            if ($LASTEXITCODE -ne 0) { throw 'STOP: password provisioning failed' }
+            $encoded | gh secret set SIGNING_CERT_BASE64 --env $environment --repo $repo
+            if ($LASTEXITCODE -ne 0) { throw 'STOP: certificate provisioning failed' }
+            gh variable set SIGNING_CERT_THUMBPRINT --env $environment --repo $repo --body $cert.Thumbprint
+            if ($LASTEXITCODE -ne 0) { throw 'STOP: fingerprint provisioning failed' }
+
+            $secretNames = @(gh api --paginate "$base/secrets" --jq '.secrets[].name')
+            if ($LASTEXITCODE -ne 0 -or $secretNames -notcontains 'SIGNING_CERT_BASE64' -or $secretNames -notcontains 'SIGNING_CERT_PASSWORD') { throw 'STOP: secret metadata verification failed' }
+            $fingerprint = gh api "$base/variables/SIGNING_CERT_THUMBPRINT" --jq '.value'
+            if ($LASTEXITCODE -ne 0 -or $fingerprint -ne $cert.Thumbprint) { throw 'STOP: fingerprint verification failed' }
+            Write-Host "Certificate initialized. Public thumbprint: $($cert.Thumbprint)"
+            Write-Host 'Revoke the temporary token and remove BOOTSTRAP_TOKEN before signing.'
+          }
+          finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+            if ($cert) { Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue }
+            Remove-Variable encoded,password,secure -ErrorAction SilentlyContinue
+          }
