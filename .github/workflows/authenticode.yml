@@ -13,6 +13,10 @@ jobs:
     environment: CodeSigning
     timeout-minutes: 10
     steps:
+      - name: Disable Windows checkout line ending conversion
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -25,6 +29,8 @@ jobs:
           $source = 'Network/Test-InternetSpeed/Test-InternetSpeed.ps1'
           $expected = '2e65417b325775f7b4f944eb31da4140c65a63ce'
           $actual = (git hash-object --no-filters -- $source).Trim()
+          Write-Host "Expected Git blob: $expected"
+          Write-Host "Actual Git blob:   $actual"
           if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) {
             throw 'STOP: source differs from reviewed version'
           }
