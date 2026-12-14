@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IT Toolbox | GPT_public</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--panel:#fff;--ink:#192b3c;--muted:#536579;--line:#d7e0e9;--accent:#075d78;--code:#edf2f6}
+@media(prefers-color-scheme:dark){:root{--bg:#101923;--panel:#182532;--ink:#eaf1f6;--muted:#b0c0ce;--line:#344554;--accent:#83d4ef;--code:#101923}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:56px 24px}header{border-bottom:1px solid var(--line);padding-bottom:28px;margin-bottom:32px}h1{font-size:clamp(2rem,5vw,3rem);line-height:1.15;margin:12px 0}h2{font-size:1rem;text-transform:uppercase;letter-spacing:.14em;color:var(--muted)}h3{font-size:1.45rem;margin:0}p{margin:10px 0}.tag{font-size:.8rem;letter-spacing:.12em;color:var(--accent);font-weight:700}.muted,footer{color:var(--muted)}article{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px}.top,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.top{justify-content:space-between}.version{border:1px solid var(--line);border-radius:20px;padding:3px 12px;font-size:.85rem}a,button{color:var(--accent)}button,.download{font:inherit;font-weight:600;background:transparent;border:1px solid var(--accent);border-radius:6px;padding:9px 14px;cursor:pointer;text-decoration:none}button:hover,.download:hover{background:var(--code)}pre{padding:14px;background:var(--code);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}footer{margin-top:36px;font-size:.85rem;border-top:1px solid var(--line);padding-top:16px}a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+</style>
+</head>
+<body><main>
+<header><span class="tag">GPT_PUBLIC / POWERSHELL</span><h1>IT Toolbox</h1><p class="muted">Gruber-driven architecture, AI-assisted development.</p><p>Catalogue d'outils de diagnostic Windows, sans dépendances supplémentaires.</p><a href="https://github.com/nbaloo/GPT_public">Repository GitHub</a></header>
+<section aria-labelledby="network"><h2 id="network">Network</h2><article>
+<div class="top"><h3>Internet Speed Test</h3><span class="version">V1.5</span></div>
+<p>Diagnostic de débit Internet sur trois destinations HTTPS. Mesures TCP, TLS, FirstByte, interface réseau et résumé des résultats.</p>
+<p class="muted">Windows 10 / 11 · PowerShell 5.1+ · curl.exe · CSV local</p>
+<div class="actions"><a class="download" href="./SpeedTest.ps1" download>Télécharger le script</a><a href="https://github.com/nbaloo/GPT_public/tree/main/Network/Test-InternetSpeed">Sources et documentation</a></div>
+<h4>Commande PowerShell</h4><pre id="command"></pre><button id="copy" type="button">Copier la commande</button><span id="status" role="status"></span>
+<p class="muted">Examiner le script avant exécution. Respecter la politique d'exécution locale. Les journaux restent sur le poste et ne doivent pas être publiés.</p>
+</article></section>
+<footer>IT Toolbox · GPT_public · <a href="https://github.com/nbaloo/GPT_public">GitHub</a></footer>
+</main><script>
+const url=new URL("./SpeedTest.ps1",location.href).href;
+const command='$p="$env:TEMP\\SpeedTest.ps1"; iwr "'+url+'" -UseBasicParsing -OutFile $p -ErrorAction Stop; & $p';
+document.getElementById("command").textContent=command;
+document.getElementById("copy").addEventListener("click",async()=>{const status=document.getElementById("status");try{await navigator.clipboard.writeText(command);status.textContent=" Commande copiée."}catch{status.textContent=" Sélectionner et copier la commande manuellement."}});
+</script></body></html>
