@@ -1,0 +1,84 @@
+name: Authenticode - sign approved script
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: CodeSigning
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Verify approved source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'Network/Test-InternetSpeed/Test-InternetSpeed.ps1'
+          $expected = '2e65417b325775f7b4f944eb31da4140c65a63ce'
+          $actual = (git hash-object --no-filters -- $source).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) {
+            throw 'STOP: source differs from reviewed version'
+          }
+          New-Item -ItemType Directory -Path signed -Force | Out-Null
+          Copy-Item -LiteralPath $source -Destination signed/SpeedTest.ps1
+
+      - name: Sign and verify
+        shell: pwsh
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+          SIGNING_CERT_THUMBPRINT: ${{ vars.SIGNING_CERT_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:SIGNING_CERT_BASE64 -or -not $env:SIGNING_CERT_PASSWORD -or -not $env:SIGNING_CERT_THUMBPRINT) {
+            throw 'STOP: signing configuration missing'
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'toolbox-signing.pfx'
+          $cert = $null
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+            $password = ConvertTo-SecureString $env:SIGNING_CERT_PASSWORD -AsPlainText -Force
+            $certs = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+            $matches = @($certs | Where-Object { $_.HasPrivateKey -and $_.Thumbprint -eq $env:SIGNING_CERT_THUMBPRINT })
+            if ($matches.Count -ne 1) { throw 'STOP: unexpected signing identity' }
+            $cert = $matches[0]
+            if ($cert.Subject -ne 'CN=Gruber IT Toolbox' -or $cert.Issuer -ne $cert.Subject) { throw 'STOP: unexpected certificate identity' }
+            if ($cert.NotAfter -le (Get-Date) -or $cert.NotBefore -gt (Get-Date)) { throw 'STOP: certificate validity' }
+            if (-not ($cert.EnhancedKeyUsageList.ObjectId.Value -contains '1.3.6.1.5.5.7.3.3')) { throw 'STOP: missing code signing usage' }
+            Export-Certificate -Cert $cert -FilePath signed/Gruber-IT-Toolbox.cer | Out-Null
+            Import-Certificate -FilePath signed/Gruber-IT-Toolbox.cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+            Import-Certificate -FilePath signed/Gruber-IT-Toolbox.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
+            Set-AuthenticodeSignature -FilePath signed/SpeedTest.ps1 -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+            $verified = Get-AuthenticodeSignature -FilePath signed/SpeedTest.ps1
+            if ($verified.Status -ne 'Valid' -or $verified.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'STOP: signature verification failed' }
+            $hash = (Get-FileHash signed/SpeedTest.ps1 -Algorithm SHA256).Hash
+            Set-Content -LiteralPath signed/SpeedTest.sha256 -Value "$hash  SpeedTest.ps1" -Encoding ascii
+          }
+          finally {
+            if ($cert) {
+              Remove-Item "Cert:\CurrentUser\TrustedPublisher\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\CurrentUser\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload verified public files only
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-speedtest
+          path: |
+            signed/SpeedTest.ps1
+            signed/SpeedTest.sha256
+            signed/Gruber-IT-Toolbox.cer
+          if-no-files-found: error
+          retention-days: 3
