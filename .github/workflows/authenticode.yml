@@ -40,6 +40,7 @@ jobs:
           }
 
       - name: Sign and verify
+        timeout-minutes: 3
         shell: pwsh
         env:
           SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
@@ -68,19 +69,35 @@ jobs:
             $oids = @($decoded.EnhancedKeyUsages | ForEach-Object { $_.Value })
             Write-Host "Certificate EKU OIDs: $($oids -join ', ')"
             if ($oids -notcontains '1.3.6.1.5.5.7.3.3') { throw 'STOP: missing code signing usage' }
+            Write-Host 'Exporting public certificate'
             Export-Certificate -Cert $cert -FilePath signed/Gruber-IT-Toolbox.cer | Out-Null
-            Import-Certificate -FilePath signed/Gruber-IT-Toolbox.cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-            Import-Certificate -FilePath signed/Gruber-IT-Toolbox.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
-            Set-AuthenticodeSignature -FilePath signed/SpeedTest.ps1 -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+            $publicCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path signed/Gruber-IT-Toolbox.cer).Path)
+            if ($publicCert.HasPrivateKey -or $publicCert.Thumbprint -ne $cert.Thumbprint) { throw 'STOP: unexpected exported certificate' }
+            # LocalMachine stores on the isolated elevated hosted runner avoid the CurrentUser root trust dialog.
+            foreach ($store in @('Root', 'TrustedPublisher')) {
+              Write-Host "Adding reviewed public certificate to LocalMachine/$store"
+              $xstore = [System.Security.Cryptography.X509Certificates.X509Store]::new($store, [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
+              try {
+                $xstore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+                $xstore.Add($publicCert)
+              }
+              finally { $xstore.Close() }
+              Write-Host "Trust store $store completed"
+            }
+            Write-Host 'Signing script'
+            $signature = Set-AuthenticodeSignature -FilePath signed/SpeedTest.ps1 -Certificate $cert -HashAlgorithm SHA256
+            Write-Host "Signing result: $($signature.Status)"
+            Write-Host 'Verifying signature'
             $verified = Get-AuthenticodeSignature -FilePath signed/SpeedTest.ps1
+            Write-Host "Verification result: $($verified.Status)"
             if ($verified.Status -ne 'Valid' -or $verified.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'STOP: signature verification failed' }
             $hash = (Get-FileHash signed/SpeedTest.ps1 -Algorithm SHA256).Hash
             Set-Content -LiteralPath signed/SpeedTest.sha256 -Value "$hash  SpeedTest.ps1" -Encoding ascii
           }
           finally {
             if ($cert) {
-              Remove-Item "Cert:\CurrentUser\TrustedPublisher\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
-              Remove-Item "Cert:\CurrentUser\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\LocalMachine\TrustedPublisher\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+              Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
               Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
             }
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
