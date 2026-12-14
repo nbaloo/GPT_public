@@ -61,7 +61,13 @@ jobs:
             $cert = $matches[0]
             if ($cert.Subject -ne 'CN=Gruber IT Toolbox' -or $cert.Issuer -ne $cert.Subject) { throw 'STOP: unexpected certificate identity' }
             if ($cert.NotAfter -le (Get-Date) -or $cert.NotBefore -gt (Get-Date)) { throw 'STOP: certificate validity' }
-            if (-not ($cert.EnhancedKeyUsageList.ObjectId.Value -contains '1.3.6.1.5.5.7.3.3')) { throw 'STOP: missing code signing usage' }
+            # Inspect the actual X.509 extension, not PowerShell provider properties.
+            $eku = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
+            if ($eku.Count -ne 1) { throw 'STOP: missing or ambiguous EKU extension' }
+            $decoded = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku[0], $eku[0].Critical)
+            $oids = @($decoded.EnhancedKeyUsages | ForEach-Object { $_.Value })
+            Write-Host "Certificate EKU OIDs: $($oids -join ', ')"
+            if ($oids -notcontains '1.3.6.1.5.5.7.3.3') { throw 'STOP: missing code signing usage' }
             Export-Certificate -Cert $cert -FilePath signed/Gruber-IT-Toolbox.cer | Out-Null
             Import-Certificate -FilePath signed/Gruber-IT-Toolbox.cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
             Import-Certificate -FilePath signed/Gruber-IT-Toolbox.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
