@@ -13,29 +13,31 @@ jobs:
     environment: CodeSigning
     timeout-minutes: 10
     steps:
-      - name: Disable Windows checkout line ending conversion
-        shell: pwsh
-        run: git config --global core.autocrlf false
-
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
 
-      - name: Verify approved source
+      - name: Verify and extract approved Git blob
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $source = 'Network/Test-InternetSpeed/Test-InternetSpeed.ps1'
           $expected = '2e65417b325775f7b4f944eb31da4140c65a63ce'
-          $actual = (git hash-object --no-filters -- $source).Trim()
-          Write-Host "Expected Git blob: $expected"
-          Write-Host "Actual Git blob:   $actual"
+          $actual = git rev-parse --verify "HEAD:$source"
           if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) {
             throw 'STOP: source differs from reviewed version'
           }
           New-Item -ItemType Directory -Path signed -Force | Out-Null
-          Copy-Item -LiteralPath $source -Destination signed/SpeedTest.ps1
+          # cmd redirects native output as bytes, without PowerShell text conversion.
+          cmd.exe /d /c "git cat-file blob $expected > signed\SpeedTest.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'STOP: blob extraction failed' }
+          $extracted = git hash-object --no-filters -- signed/SpeedTest.ps1
+          Write-Host "Expected Git blob: $expected"
+          Write-Host "Extracted Git blob: $extracted"
+          if ($LASTEXITCODE -ne 0 -or $extracted -ne $expected) {
+            throw 'STOP: extracted bytes differ from approved blob'
+          }
 
       - name: Sign and verify
         shell: pwsh
